@@ -46,7 +46,17 @@ validation, the simple action editor, reading Doofer's buttons) is in
 ## Testing
 
 `node --test tests_js/*.test.mjs`: 50 tests of `layout-ops.js` and a parse
-check of the panel. Not run in a browser by the agent; first look in HA.
+check of the panel.
+
+Checked in Chrome (29 Nov 2026) on a local page with a stand-in `hass`
+holding the real deck's layout and Doofer's real buttons (no credentials in
+the browser): the deck drawn, selecting, dragging (swap), adding a page, a
+folder and an HA action, opening and leaving folders, saving (button and
+Ctrl+S; the saved layout passes `layout.py`), a stale save refused with
+Reload, Try it, the unsaved-changes warning, the light theme and 400 px.
+It found three bugs, fixed in 0.1.1: double-click did not open a folder (the
+first click redraws the key), "+ page" counted on top of filled pages, and
+a Doofer action without values still offered a Values box.
 
 ## Out of Scope (Deferred)
 

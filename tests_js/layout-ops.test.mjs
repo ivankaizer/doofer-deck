@@ -42,8 +42,11 @@ describe("pages", () => {
     assert.equal(ops.pageCount({ name: "x", keys: { 0: {}, 7: {} } }, 8), 1);
     assert.equal(ops.pageCount({ name: "x", keys: { 8: {} } }, 8), 2);
     assert.equal(ops.pageCount({ name: "x", keys: { 20: {} } }, 8), 3);
-    assert.equal(ops.pageCount({ name: "x", keys: { 0: {} } }, 8, 2), 3);
+    // atLeast: pages added with "+ page" count only beyond what keys need.
+    assert.equal(ops.pageCount({ name: "x", keys: { 0: {} } }, 8, 3), 3);
+    assert.equal(ops.pageCount({ name: "x", keys: { 8: {} } }, 8, 2), 2);
     assert.equal(ops.pageCount({ name: "x", keys: { 63: {} } }, 8, 5), 8);
+    assert.equal(ops.pageCount({ name: "x", keys: {} }, 8, 99), 8);
   });
 
   test("used slots sort as numbers", () => {

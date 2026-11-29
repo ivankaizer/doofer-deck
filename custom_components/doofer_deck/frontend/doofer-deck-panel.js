@@ -45,7 +45,7 @@ class DooferDeckPanel extends HTMLElement {
       layoutLoading: false,
       path: [], // folder ids from the root to the open folder
       page: 0,
-      extraPages: {}, // folder id -> empty pages added with "+ page"
+      extraPages: {}, // folder id -> pages to show at least (added with "+ page")
       selected: null, // slot on the current page's folder, filled or empty
       addingFolder: false,
       notice: null, // {kind: ok|error|info, text, reload?}
@@ -458,6 +458,20 @@ class DooferDeckPanel extends HTMLElement {
   }
 
   _onClick(e) {
+    // A double click on a key: a click redraws the key, so the browser
+    // never sees two clicks on one element; count them here.
+    const tile = e.target.closest(".key[data-slot]");
+    if (tile) {
+      const now = Date.now();
+      const tap = { slot: tile.dataset.slot, folder: this._cur, t: now };
+      const last = this._lastTap;
+      this._lastTap = tap;
+      if (last && last.slot === tap.slot && last.folder === tap.folder && now - last.t < 450) {
+        this._lastTap = null;
+        this._onDblClick(e);
+        return;
+      }
+    }
     const el = e.target.closest("[data-act]");
     if (!el || el.disabled) return;
     const s = this._s;
@@ -536,7 +550,8 @@ class DooferDeckPanel extends HTMLElement {
       case "add-page": {
         const folder = this._folder();
         const per = this._perPage();
-        s.extraPages[this._cur] = (s.extraPages[this._cur] || 0) + 1;
+        // Remember how many pages to show, at least: one more than now.
+        s.extraPages[this._cur] = ops.pageCount(folder, per, s.extraPages[this._cur] || 0) + 1;
         s.page = ops.pageCount(folder, per, s.extraPages[this._cur]) - 1;
         this._select(null);
         this._renderDeck();
@@ -891,7 +906,6 @@ class DooferDeckPanel extends HTMLElement {
       dialog: root.getElementById("dialog"),
     };
     root.addEventListener("click", (e) => this._onClick(e));
-    root.addEventListener("dblclick", (e) => this._onDblClick(e));
     root.addEventListener("keydown", (e) => this._onKeyDown(e));
     root.addEventListener("input", (e) => this._onInput(e));
     root.addEventListener("change", (e) => this._onChange(e));
@@ -1274,7 +1288,9 @@ class DooferDeckPanel extends HTMLElement {
             <input class="input" id="f-p-${esc(p.name)}" data-field="param" data-name="${esc(p.name)}" data-kind="${p.type}" type="${num ? "number" : "text"}" ${p.type === "int" ? 'step="1"' : num ? 'step="any"' : ""} value="${esc(v)}"></div>`;
         })
         .join("");
-    } else if (selected || key.params) {
+    } else if (key.params && Object.keys(key.params).length) {
+      // Doofer lists an action's values; with none listed only values saved
+      // before are shown, so they can be cleared.
       params = `<div class="field"><label for="f-pt">Values${selected?.needsValues ? "" : " (optional)"}</label>
         <textarea class="input mono" id="f-pt" data-field="params-text" rows="2" placeholder="level=30">${esc(ops.paramsText(key.params))}</textarea>
         <div class="muted small">One per line: name=value.</div></div>`;
@@ -1537,7 +1553,7 @@ select.input { width: auto; max-width: 100%; }
 .status.ok { color: var(--success-color, #43a047); }
 .status.warn { color: var(--warning-color, #ffa600); }
 .status.bad { color: var(--error-color, #db4437); }
-.output { max-height: 160px; overflow: auto; padding: 8px; border-radius: 6px; background: var(--secondary-background-color, #f5f5f5); font-size: 12px; white-space: pre-wrap; }
+.output { max-height: 160px; overflow: auto; padding: 8px; border-radius: 6px; background: var(--secondary-background-color, var(--primary-background-color, #f5f5f5)); font-size: 12px; white-space: pre-wrap; }
 .overlay { position: fixed; inset: 0; z-index: 10; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; padding: 16px; }
 .dialog { max-width: 420px; width: 100%; box-shadow: 0 10px 30px rgba(0,0,0,.3); }
 `;

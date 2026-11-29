@@ -80,10 +80,12 @@ export function usedSlots(folder) {
 
 /** Pages a folder needs for its keys (at least 1), plus `extra` empty ones
  * the user added, never more than the deck can page through. */
-export function pageCount(folder, perPage, extra = 0) {
+// The pages a folder shows: as many as its keys need, or at least `atLeast`
+// (pages added with "+ page" and not filled yet).
+export function pageCount(folder, perPage, atLeast = 0) {
   const used = usedSlots(folder);
   const needed = used.length ? pageOf(used[used.length - 1], perPage) + 1 : 1;
-  return Math.min(Math.max(needed + extra, 1), maxPages(perPage));
+  return Math.min(Math.max(needed, atLeast, 1), maxPages(perPage));
 }
 
 // --- keys ---
