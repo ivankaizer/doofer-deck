@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  home-assistant:
+    name: Home Assistant integration (Python)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Install
+        run: pip install pytest-homeassistant-custom-component
+      - name: Tests
+        working-directory: tests_ha
+        run: python -m pytest -q
+      - name: hassfest
+        uses: home-assistant/actions/hassfest@master
+      - name: HACS
+        uses: hacs/action@main
+        with:
+          category: integration
+
+  editor:
+    name: Editor (JavaScript)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Parse the panel
+        run: node --check custom_components/doofer_deck/frontend/doofer-deck-panel.js && node --check custom_components/doofer_deck/frontend/layout-ops.js
+      - name: Tests
+        run: node --test tests_js/
+
+  client:
+    name: Board program (Python)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Install
+        run: pip install pillow requests pyyaml cairosvg
+      - name: Tests
+        working-directory: client
+        run: python -m unittest -v test_doofer_deck
+      - name: Shell scripts
+        run: sh -n client/install.sh && sh -n client/wifi.sh
+
+  release:
+    name: Release
+    needs: [home-assistant, editor, client]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
