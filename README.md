@@ -91,7 +91,7 @@ board on Wi-Fi.
 
 ```sh
 cd tests_ha && python -m pytest -q          # the integration (pytest-homeassistant-custom-component)
-node --test tests_js/                       # the editor's layout logic
+node --test tests_js/*.test.mjs             # the editor's layout logic
 cd client && python -m unittest test_doofer_deck   # the board's program
 ```
 

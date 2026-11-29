@@ -41,7 +41,7 @@ jobs:
       - name: Parse the panel
         run: node --check custom_components/doofer_deck/frontend/doofer-deck-panel.js && node --check custom_components/doofer_deck/frontend/layout-ops.js
       - name: Tests
-        run: node --test tests_js/
+        run: node --test tests_js/*.test.mjs
 
   client:
     name: Board program (Python)
