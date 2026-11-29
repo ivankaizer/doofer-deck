@@ -58,6 +58,13 @@ It found three bugs, fixed in 0.1.1: double-click did not open a folder (the
 first click redraws the key), "+ page" counted on top of filled pages, and
 a Doofer action without values still offered a Values box.
 
+Then checked inside Home Assistant 2026.11 (v0.1.1): the sidebar entry,
+the panel in HA's shell and dark theme, the deck online with its eight
+keys, the editor reading Doofer's seven actions from `hass.states` with
+their approval, Try it taking a real screenshot on the PC, and no console
+errors on load. Saving was checked against the real integration through a
+local proxy (a colour change reached the board, then was put back).
+
 ## Out of Scope (Deferred)
 
 - Undo; drag and drop by touch; the deck in the page's URL (the open deck
