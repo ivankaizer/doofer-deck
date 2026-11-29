@@ -1,0 +1,17 @@
+# Doofer Deck: ~/.config/doofer-deck/config.yaml
+#
+# Home Assistant is the brain: the deck's keys, folders, colours and icons
+# are laid out in Home Assistant (Doofer Deck in the sidebar). This file
+# only says where Home Assistant is, and how bright the deck is.
+
+# Home Assistant and a long-lived access token (HA profile, Security), alone
+# in its file (chmod 600). The deck reads it again when it changes.
+home_assistant:
+  url: http://homeassistant.local:8123
+  token_file: ~/.config/doofer-deck/ha_token
+
+brightness: 60
+
+# Go dark after this many seconds without a press (0: never). The first
+# press in the dark only wakes the deck; it runs nothing.
+sleep_after: 300
