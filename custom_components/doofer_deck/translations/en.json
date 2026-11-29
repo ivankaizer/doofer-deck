@@ -1,0 +1,21 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Doofer Deck",
+        "description": "Doofer Deck keeps your Stream Decks and their layouts. Install the deck program on the board next to the deck; the deck shows up here by itself. Lay it out in the Doofer Deck panel in the sidebar."
+      }
+    },
+    "abort": {
+      "already_configured": "Doofer Deck is already set up.",
+      "single_instance_allowed": "Doofer Deck is already set up."
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "online": {
+        "name": "Online"
+      }
+    }
+  }
+}

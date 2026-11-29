@@ -1,0 +1,21 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Doofer Deck",
+        "description": "Doofer Deck хранит ваши Stream Deck и их раскладки. Поставьте программу деки на плату рядом с декой, и дека появится здесь сама. Раскладка настраивается в панели Doofer Deck в боковом меню."
+      }
+    },
+    "abort": {
+      "already_configured": "Doofer Deck уже настроен.",
+      "single_instance_allowed": "Doofer Deck уже настроен."
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "online": {
+        "name": "В сети"
+      }
+    }
+  }
+}

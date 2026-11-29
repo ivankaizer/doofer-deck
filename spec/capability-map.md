@@ -21,7 +21,10 @@ and no confirmed Neo support; the Elgato plugins need a PC).
 | `doofer-handover` | Doofer gives up the deck: its `deck/` folder and the deck look fields (colour, icon, page) leave the doofer repository and form; the board in the office moves to Doofer Deck, with its current keys, order and colours made into its first layout. | `deck-client`, `deck-editor` |
 | `deck-release` | Public repository, MIT, HACS (integration + panel), CI (integration tests, client tests, hassfest, HACS action), releases, brand (the K3 keycap family), README. | all |
 
-Build order: `deck-store` → `deck-client`, `deck-editor` → `doofer-handover` → `deck-release`
+Build order: `deck-store` → `deck-client`, `deck-editor` → `deck-release` → `doofer-handover`
+
+(Approved 29 Nov 2026. `deck-release` moved before `doofer-handover`: HACS
+installs only from a public repository, and the handover installs it.)
 
 ## Decisions this map assumes (correct any now)
 
