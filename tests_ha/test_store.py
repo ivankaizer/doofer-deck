@@ -13,8 +13,8 @@ from homeassistant.setup import async_setup_component
 
 from custom_components.doofer_deck.const import DOMAIN
 
-SERIAL = "A7BSA429124AL7"
-PC = "4f49eef37aca008f"
+SERIAL = "AB12CD34EF56GH"
+PC = "3f9c0a7d1e2b4c58"
 NEO = {"model": "Stream Deck Neo", "keys": 8, "cols": 4, "rows": 2, "touch": 2, "info_bar": True, "client": "0.1.0"}
 
 

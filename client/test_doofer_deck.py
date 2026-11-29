@@ -340,7 +340,7 @@ class Bits(unittest.TestCase):
         self.assertEqual(dd.load_config("/nonexistent/config.yaml").brightness, 60)
 
     def test_serials_and_icons(self):
-        self.assertEqual(dd.clean_serial("A7BS A429/124AL7"), "A7BSA429124AL7")
+        self.assertEqual(dd.clean_serial("AB12 CD34/EF56GH"), "AB12CD34EF56GH")
         self.assertEqual(dd.clean_serial(""), "deck")
         icons = dd.bundled_icons()
         for name in ("folder", "arrow-left", "lightbulb", "gamepad-2"):
