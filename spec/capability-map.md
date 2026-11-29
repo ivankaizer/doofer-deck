@@ -1,6 +1,6 @@
 # Capability Map: Doofer Deck
 
-Status: proposed 29 Nov 2026
+Status: all modules implemented 29 Nov 2026 (v0.1.0; the office deck runs on it)
 
 A Stream Deck that runs by itself from a small board (no PC on), as a
 remote for all of Home Assistant, with its layout made in Home Assistant's
