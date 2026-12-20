@@ -17,7 +17,10 @@ MAX_SLOTS = 64
 MAX_LABEL = 32
 
 COLORS = ("red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "gold", "gray")
-KEY_TYPES = ("action", "doofer", "folder", "back")
+KEY_TYPES = ("action", "doofer", "folder", "back", "window")
+# A window key shows the window at this place of a PC's Alt-Tab list
+# (Doofer's window switcher lists the first 8).
+MAX_WINDOW_POSITION = 8
 
 # A board that asked within this long is online.
 ONLINE_FOR = 60.0

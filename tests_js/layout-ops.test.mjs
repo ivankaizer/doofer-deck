@@ -120,6 +120,8 @@ describe("keys", () => {
     assert.deepEqual(ops.newKey("doofer"), { type: "doofer", computer: "", action: "" });
     assert.deepEqual(ops.newKey("action"), { type: "action", actions: [{ action: "" }] });
     assert.deepEqual(ops.newKey("back"), { type: "back" });
+    assert.deepEqual(ops.newKey("window"), { type: "window", computer: "", position: 1 });
+    assert.deepEqual(ops.newKey("window", { computer: PC, position: 3 }), { type: "window", computer: PC, position: 3 });
     assert.throws(() => ops.newKey("folder"));
   });
 
@@ -344,7 +346,7 @@ describe("validate (mirrors layout.py)", () => {
 
   test("key problems carry their folder and slot", () => {
     const errs = ops.validateLayout(layout({ 4: { type: "nope" } }));
-    assert.deepEqual(errs, [{ folder: "root", slot: 4, message: "A key's type must be action, doofer, folder or back." }]);
+    assert.deepEqual(errs, [{ folder: "root", slot: 4, message: "A key's type must be action, doofer, folder, back or window." }]);
   });
 
   test("look fields", () => {
@@ -461,7 +463,7 @@ describe("Doofer", () => {
     assert.equal(vol.needsValues, true);
     assert.deepEqual(vol.params, [{ name: "level", type: "int" }]);
     assert.equal(d.actions[0].power, true);
-    assert.deepEqual(ops.dooferFromStates(undefined), { actions: [], online: {} });
+    assert.deepEqual(ops.dooferFromStates(undefined), { actions: [], online: {}, switchers: {} });
   });
 
   test("params in any shape", () => {
@@ -509,6 +511,69 @@ describe("Doofer", () => {
     const offline = ops.dooferFromStates({ ...states, "binary_sensor.office_pc_online": { state: "off", attributes: { doofer_computer: PC } } });
     assert.equal(ops.keyLook({ type: "doofer", computer: PC, action: "volume", params: { level: 3 } }, offline).disabled, "PC is offline");
     assert.equal(ops.keyLook({ type: "action", actions: [], label: "Lamp", color: "teal", icon: "lightbulb" }).color, ops.COLORS.teal);
+  });
+});
+
+describe("window keys", () => {
+  const windows = [
+    { id: "1001", title: "notes.txt - Editor", app: "notepad", icon: "/api/doofer/icons/x/1" },
+    { id: "2002", title: "News", app: "brave", icon: null },
+  ];
+  const states = (state = "approved", list = windows, online = "on") => ({
+    "binary_sensor.office_pc_online": { state: online, attributes: { doofer_computer: PC } },
+    "sensor.office_pc_windows": {
+      state: String(list.length),
+      attributes: { doofer_computer: PC, doofer_windows: true, key: "windows", state, computer_name: "Office", windows: list },
+    },
+    "button.office_pc_windows": {
+      state: "unknown",
+      attributes: { doofer_computer: PC, key: "windows", action_name: "Windows", kind: "windows", state, needs_values: true },
+    },
+  });
+
+  test("switchers from HA's states; their button is no action of its own", () => {
+    const d = ops.dooferFromStates(states());
+    assert.deepEqual(d.actions, []);
+    assert.equal(d.switchers[PC].computerName, "Office");
+    assert.deepEqual(d.switchers[PC].windows.map((w) => w.id), ["1001", "2002"]);
+  });
+
+  test("how window keys look", () => {
+    const key = { type: "window", computer: PC, position: 1 };
+    const look = ops.keyLook(key, ops.dooferFromStates(states()));
+    assert.deepEqual([look.label, look.icon, look.disabled], ["Window 1", "app-window", null]);
+    assert.deepEqual(look.window, { id: "1001", title: "notes.txt - Editor", app: "notepad" });
+    assert.equal(ops.keyLook({ ...key, position: 3 }, ops.dooferFromStates(states())).disabled, "No window there now");
+    assert.equal(ops.keyLook(key, ops.dooferFromStates(states("pending", []))).disabled, "Waiting for approval on the PC");
+    assert.equal(ops.keyLook(key, ops.dooferFromStates(states("approved", windows, "off"))).disabled, "PC is offline");
+    assert.equal(ops.keyLook(key, ops.dooferFromStates({})).disabled, "No window switcher");
+    assert.equal(ops.keyLook({ ...key, computer: "" }, null).disabled, "Pick a PC");
+  });
+
+  test("window keys validate", () => {
+    const messages = (k) => ops.validateLayout(layout({ 4: k })).map((e) => e.message);
+    assert.deepEqual(messages({ type: "window", computer: PC, position: 8, label: "Main", color: "red" }), []);
+    assert.match(messages({ type: "window", computer: "", position: 1 }).join(), /Pick a PC/);
+    assert.match(messages({ type: "window", computer: PC, position: 9 }).join(), /1 to 8/);
+    assert.match(messages({ type: "window", computer: PC, position: 1, action: "x" }).join(), /Unknown field "action"/);
+  });
+
+  test("a row of windows", () => {
+    // A Neo: 8 keys, 4 columns. Slot 6 is in page one's bottom row (4..7); 5 is taken.
+    const start = frozen(layout({ 5: { type: "back" } }));
+    const { layout: out, added } = ops.windowRow(start, "root", 6, 8, 4, PC);
+    assert.equal(added, 3);
+    assert.deepEqual(out.folders.root.keys["4"], { type: "window", computer: PC, position: 1 });
+    assert.deepEqual(out.folders.root.keys["5"], { type: "back" });
+    assert.deepEqual(out.folders.root.keys["7"], { type: "window", computer: PC, position: 4 });
+    assert.equal(out.folders.root.keys["3"], undefined);
+    // Page two's top row.
+    assert.deepEqual(Object.keys(ops.windowRow(start, "root", 9, 8, 4, PC).layout.folders.root.keys).sort(), ["10", "11", "5", "8", "9"]);
+    assert.throws(() => ops.windowRow(out, "root", 4, 8, 4, PC), /row is full/);
+    assert.throws(() => ops.windowRow(start, "root", 4, 8, 4, ""), /Pick a PC/);
+    assert.equal(ops.windowPosition(6, 8, 4), 3);
+    assert.equal(ops.windowPosition(13, 8, 4), 2);
+    assert.deepEqual(ops.validateLayout(out), []);
   });
 });
 

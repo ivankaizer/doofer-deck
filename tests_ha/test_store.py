@@ -239,3 +239,108 @@ async def test_layouts_survive_a_restart(hass: HomeAssistant, client, hass_ws_cl
     await hass.async_block_till_done()
     r = await ws(hass_ws_client, hass, {"type": "doofer_deck/layout/get", "serial": SERIAL})
     assert r["result"]["version"] == 2 and r["result"]["layout"]["folders"]["root"]["keys"] == {"0": {"type": "back"}}
+
+
+
+def doofer_windows(hass: HomeAssistant, windows, state="approved"):
+    """Doofer's window switcher sensor for PC."""
+    hass.states.async_set(
+        "sensor.office_pc_windows",
+        str(len(windows)),
+        {"doofer_computer": PC, "doofer_windows": True, "key": "windows", "state": state, "computer_name": "Office PC",
+         "windows": windows},
+    )
+
+
+WINDOWS = [
+    {"id": "1001", "title": "notes.txt - Editor", "app": "notepad", "icon": f"/api/doofer/icons/{PC}/00000000000000aa"},
+    {"id": "2002", "title": "News - Browser", "app": "brave", "icon": None},
+]
+
+
+async def test_window_keys(hass: HomeAssistant, client, hass_ws_client) -> None:
+    await register(client)
+    doofer_pc(hass)
+    keys = {str(4 + i): {"type": "window", "computer": PC, "position": i + 1} for i in range(4)}
+    r = await ws(hass_ws_client, hass, {"type": "doofer_deck/layout/save", "serial": SERIAL, "layout": layout(keys), "version": 1})
+    assert r["success"], r
+    bad = {"0": {"type": "window", "computer": PC, "position": 9}}
+    r = await ws(hass_ws_client, hass, {"type": "doofer_deck/layout/save", "serial": SERIAL, "layout": layout(bad), "version": 2})
+    assert not r["success"]
+
+    async def keys_now():
+        return (await (await client.get(f"/api/doofer_deck/decks/{SERIAL}?wait=0")).json())["folders"]["root"]["keys"]
+
+    k = await keys_now()
+    assert k["4"]["disabled"] == "No window switcher" and k["4"]["label"] == "Window 1"
+    doofer_windows(hass, [], state="pending")
+    assert (await keys_now())["4"]["disabled"] == "Waiting for approval on the PC"
+
+    doofer_windows(hass, WINDOWS)
+    k = await keys_now()
+    assert k["4"]["label"] == "notes.txt - Editor" and k["4"]["disabled"] is None and k["4"]["position"] == 1
+    assert k["4"]["window"] == {"id": "1001", "title": "notes.txt - Editor", "app": "notepad",
+                                "image": f"/api/doofer/icons/{PC}/00000000000000aa"}
+    assert k["5"]["window"]["image"] == ""
+    assert k["6"]["empty"] is True and k["6"]["disabled"] == "No window" and "window" not in k["6"]
+
+    doofer_pc(hass, online=False)
+    assert (await keys_now())["4"]["disabled"] == "PC is offline"
+
+
+async def test_the_window_list_wakes_the_board(hass: HomeAssistant, client, hass_ws_client) -> None:
+    await register(client)
+    doofer_pc(hass)
+    doofer_windows(hass, WINDOWS)
+    keys = {"4": {"type": "window", "computer": PC, "position": 1}}
+    await ws(hass_ws_client, hass, {"type": "doofer_deck/layout/save", "serial": SERIAL, "layout": layout(keys), "version": 1})
+    now = await (await client.get(f"/api/doofer_deck/decks/{SERIAL}?wait=0")).json()
+    poll = asyncio.ensure_future(client.get(f"/api/doofer_deck/decks/{SERIAL}?etag={now['etag']}&wait=10"))
+    await asyncio.sleep(0.1)
+    doofer_windows(hass, list(reversed(WINDOWS)))  # another window came to the front
+    body = await (await asyncio.wait_for(poll, 5)).json()
+    assert body["folders"]["root"]["keys"]["4"]["window"]["id"] == "2002"
+
+
+async def test_a_window_key_brings_its_window_to_the_front(hass: HomeAssistant, client, hass_ws_client) -> None:
+    await register(client)
+    doofer_pc(hass)
+    doofer_windows(hass, WINDOWS)
+    runs: list[ServiceCall] = []
+
+    async def doofer_run(call: ServiceCall):
+        runs.append(call)
+        return {"status": "ok", "output": "In front", "error": ""}
+
+    hass.services.async_register("doofer", "run", doofer_run, supports_response=SupportsResponse.OPTIONAL)
+    keys = {"4": {"type": "window", "computer": PC, "position": 1}, "5": {"type": "window", "computer": PC, "position": 2},
+            "6": {"type": "window", "computer": PC, "position": 3}}
+    await ws(hass_ws_client, hass, {"type": "doofer_deck/layout/save", "serial": SERIAL, "layout": layout(keys), "version": 1})
+
+    async def press(slot, **extra):
+        r = await client.post(f"/api/doofer_deck/decks/{SERIAL}/press", json={"folder": "root", "slot": slot, **extra})
+        return r.status, await r.json()
+
+    # The window the board showed, even if the list moved since.
+    assert await press(5, window="1001") == (200, {"status": "ok", "output": "In front", "error": ""})
+    assert runs[-1].data == {"computer": PC, "action": "windows", "params": {"window": "1001"}}
+    # Without one: the window at the key's place now.
+    await press(5)
+    assert runs[-1].data["params"] == {"window": "2002"}
+    status, body = await press(4, window="9999")
+    assert body["status"] == "failed" and "no longer" in body["error"] and len(runs) == 2
+    status, body = await press(6)
+    assert body["status"] == "failed" and len(runs) == 2
+    status, _ = await press(4, window="notepad")
+    assert status == 400
+
+
+async def test_a_layout_from_doofer_leaves_out_the_switcher_button(hass: HomeAssistant, client, hass_ws_client) -> None:
+    await register(client)
+    doofer_pc(hass)
+    hass.states.async_set("button.office_pc_windows", "unknown",
+                          {"doofer_computer": PC, "key": "windows", "action_name": "Windows", "kind": "windows", "state": "approved",
+                           "needs_values": True, "look": {"position": 9}})
+    r = await ws(hass_ws_client, hass, {"type": "doofer_deck/layout/from_doofer", "serial": SERIAL, "version": 1})
+    actions = [k["action"] for k in r["result"]["layout"]["folders"]["root"]["keys"].values()]
+    assert "windows" not in actions and "switch_window" in actions

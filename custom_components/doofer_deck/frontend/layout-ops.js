@@ -17,7 +17,10 @@ export const MAX_ICON = 64;
 export const FOLDER_RE = /^[a-z0-9_]{1,32}$/;
 export const COMPUTER_RE = /^[0-9a-f]{16}$/;
 export const DOOFER_ACTION_RE = /^[a-z0-9_]{1,64}$/;
-export const KEY_TYPES = ["action", "doofer", "folder", "back"];
+export const KEY_TYPES = ["action", "doofer", "folder", "back", "window"];
+// A window key shows the window at a place of a PC's Alt-Tab list (Doofer's
+// window switcher lists the first 8).
+export const MAX_WINDOW_POSITION = 8;
 
 // The deck's palette, in const.py's order.
 export const COLORS = {
@@ -44,6 +47,7 @@ const KEY_FIELDS = {
   doofer: ["type", "computer", "action", "params", ...LOOK_FIELDS],
   folder: ["type", "folder", ...LOOK_FIELDS],
   back: ["type", ...LOOK_FIELDS],
+  window: ["type", "computer", "position", ...LOOK_FIELDS],
 };
 
 export function clone(value) {
@@ -117,9 +121,12 @@ export function normalizeKey(key) {
   return out;
 }
 
-/** A new key of a type, as the editor starts it (folder keys come from addFolder). */
-export function newKey(type) {
+/** A new key of a type, as the editor starts it (folder keys come from addFolder).
+ * A window key takes {computer, position} from opts. */
+export function newKey(type, opts = {}) {
   switch (type) {
+    case "window":
+      return { type: "window", computer: opts.computer || "", position: opts.position || 1 };
     case "doofer":
       return { type: "doofer", computer: "", action: "" };
     case "action":
@@ -190,6 +197,33 @@ export function moveKeyToFolder(layout, fromFolderId, slot, toFolderId, from = 0
   out.folders[toFolderId].keys = out.folders[toFolderId].keys || {};
   out.folders[toFolderId].keys[String(free)] = clone(key);
   return { layout: out, slot: free };
+}
+
+/** Window keys for a whole row of a page: the row holding `slot`, its
+ * columns showing windows 1, 2, ... of a PC. Keys already in the row stay.
+ * Returns {layout, added}; throws when the row has no free slot. */
+export function windowRow(layout, folderId, slot, perPage, cols, computer) {
+  const folder = layout.folders[folderId];
+  if (!folder) throw new Error("That folder is not there.");
+  if (!COMPUTER_RE.test(computer || "")) throw new Error("Pick a PC.");
+  const page = pageOf(slot, perPage);
+  const first = page * perPage + Math.floor((Number(slot) % perPage) / cols) * cols;
+  const out = clone(layout);
+  out.folders[folderId].keys = out.folders[folderId].keys || {};
+  let added = 0;
+  for (let c = 0; c < cols && c < MAX_WINDOW_POSITION; c++) {
+    const s = first + c;
+    if (s >= MAX_SLOTS || s >= (page + 1) * perPage || String(s) in out.folders[folderId].keys) continue;
+    out.folders[folderId].keys[String(s)] = newKey("window", { computer, position: c + 1 });
+    added++;
+  }
+  if (!added) throw new Error("That row is full.");
+  return { layout: out, added };
+}
+
+/** The place a new window key in a slot shows: its column, from 1. */
+export function windowPosition(slot, perPage, cols) {
+  return Math.min(((Number(slot) % perPage) % cols) + 1, MAX_WINDOW_POSITION);
 }
 
 /** Remove a key. A folder key takes its folder along (and the folders inside
@@ -426,7 +460,7 @@ export function validateLayout(layout) {
 /** Problems with one key, in plain words. */
 export function keyProblems(key, layout, root = layout?.root ?? ROOT) {
   const out = [];
-  if (!isObject(key) || !KEY_TYPES.includes(key.type)) return ["A key's type must be action, doofer, folder or back."];
+  if (!isObject(key) || !KEY_TYPES.includes(key.type)) return ["A key's type must be action, doofer, folder, back or window."];
   for (const field of Object.keys(key)) {
     if (!KEY_FIELDS[key.type].includes(field)) out.push(`Unknown field "${field}" on a ${key.type} key.`);
   }
@@ -456,6 +490,12 @@ export function keyProblems(key, layout, root = layout?.root ?? ROOT) {
       if (typeof key.folder !== "string" || !FOLDER_RE.test(key.folder)) out.push("This key opens no folder.");
       else if (layout && !layout.folders?.[key.folder]) out.push(`It opens folder "${key.folder}", which is not there.`);
       else if (key.folder === root) out.push("It opens the root folder; use a Back key.");
+      break;
+    case "window":
+      if (typeof key.computer !== "string" || !COMPUTER_RE.test(key.computer)) out.push("Pick a PC.");
+      if (!Number.isInteger(key.position) || key.position < 1 || key.position > MAX_WINDOW_POSITION) {
+        out.push(`A window's place is 1 to ${MAX_WINDOW_POSITION}.`);
+      }
       break;
   }
   return out;
@@ -554,14 +594,25 @@ export function entitiesForService(entityIds, service) {
 
 /** Doofer's actions and PCs as its HA entities publish them:
  * {actions: [{entityId, computer, key, name, computerName, kind, power,
- * state, params, needsValues, look}], online: {computer: bool}}. */
+ * state, params, needsValues, look}], online: {computer: bool},
+ * switchers: {computer: {entityId, computerName, state, available, windows}}}.
+ * A window switcher is not among the actions: its windows are keys of their own. */
 export function dooferFromStates(states) {
   const actions = [];
   const online = {};
+  const switchers = {};
   for (const [entityId, st] of Object.entries(states || {})) {
     const a = st?.attributes || {};
     if (!a.doofer_computer) continue;
-    if (entityId.startsWith("button.") && a.key) {
+    if (entityId.startsWith("sensor.") && a.doofer_windows) {
+      switchers[a.doofer_computer] = {
+        entityId,
+        computerName: a.computer_name || a.doofer_computer,
+        state: a.state || "",
+        available: st.state !== "unavailable",
+        windows: (Array.isArray(a.windows) ? a.windows : []).filter((w) => isObject(w) && w.id),
+      };
+    } else if (entityId.startsWith("button.") && a.key && a.kind !== "windows") {
       actions.push({
         entityId,
         computer: a.doofer_computer,
@@ -585,7 +636,7 @@ export function dooferFromStates(states) {
       Number(x.look.position ?? 0) - Number(y.look.position ?? 0) ||
       x.key.localeCompare(y.key),
   );
-  return { actions, online };
+  return { actions, online, switchers };
 }
 
 /** Doofer's params description, whatever its shape, as [{name, type}]
@@ -670,6 +721,20 @@ export function keyLook(key, doofer = null) {
     }
     // Power actions are gold unless the key says otherwise.
     if (!look.colorName && look.power) look.colorName = "gold";
+  } else if (key.type === "window") {
+    const sw = doofer?.switchers?.[key.computer];
+    look.icon = look.icon || "app-window";
+    look.label = look.label || `Window ${key.position}`;
+    if (!key.computer) look.disabled = "Pick a PC";
+    else if (!sw) look.disabled = "No window switcher";
+    else if (sw.state !== "approved") look.disabled = sw.state === "pending" ? "Waiting for approval on the PC" : "Not ready on the PC";
+    else if (!doofer.online[key.computer] || !sw.available) look.disabled = "PC is offline";
+    else {
+      const w = sw.windows[key.position - 1];
+      // On the deck the key shows the window's title, or nothing when there is no window there.
+      if (w) look.window = { id: String(w.id), title: String(w.title || ""), app: String(w.app || "") };
+      else look.disabled = "No window there now";
+    }
   }
   look.color = COLORS[look.colorName] || NO_COLOR;
   return look;

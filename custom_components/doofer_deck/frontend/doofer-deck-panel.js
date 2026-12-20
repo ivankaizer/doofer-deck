@@ -21,6 +21,7 @@ const TYPES = {
   action: { name: "Home Assistant action", hint: "Runs an action, like turning on a light." },
   folder: { name: "Folder", hint: "Opens a new folder of keys." },
   back: { name: "Back", hint: "Goes up one folder." },
+  window: { name: "Window", hint: "Shows a window of a PC's Alt-Tab list and brings it to the front." },
 };
 const RUN_STATE = { approved: "Approved on the PC", pending: "Waiting for approval on the PC" };
 const SERIAL_KEY = "doofer-deck:serial";
@@ -571,6 +572,9 @@ class DooferDeckPanel extends HTMLElement {
       case "add":
         this._addKey(d.type);
         break;
+      case "window-row":
+        this._windowRow();
+        break;
       case "folder-cancel":
         s.addingFolder = false;
         this._renderEditor();
@@ -711,6 +715,12 @@ class DooferDeckPanel extends HTMLElement {
         } else go();
         break;
       }
+      case "window-pc":
+        this._change(ops.updateKey(s.layout, this._cur, s.selected, { computer: el.value }), { editor: true });
+        break;
+      case "window-position":
+        this._change(ops.updateKey(s.layout, this._cur, s.selected, { position: Number(el.value) }), { editor: true });
+        break;
       case "doofer-action": {
         const [computer, action] = el.value.split("/");
         const found = this._doofer.actions.find((a) => a.computer === computer && a.key === action);
@@ -799,11 +809,37 @@ class DooferDeckPanel extends HTMLElement {
       this.shadowRoot.querySelector("[data-field=new-folder]")?.focus();
       return;
     }
-    const layout = ops.setKey(s.layout, this._cur, s.selected, ops.newKey(type));
+    const opts = type === "window" ? { computer: this._switcherPcs()[0] || "", position: ops.windowPosition(s.selected, this._perPage(), this._cols()) } : {};
+    const layout = ops.setKey(s.layout, this._cur, s.selected, ops.newKey(type, opts));
     s.layout = layout;
     this._select(s.selected);
     this._change(layout, { editor: true });
-    this.shadowRoot.querySelector(type === "doofer" ? "[data-field=doofer-action]" : "[data-field=svc]")?.focus();
+    const focus = { doofer: "[data-field=doofer-action]", action: "[data-field=svc]", window: "[data-field=window-pc]" }[type];
+    if (focus) this.shadowRoot.querySelector(focus)?.focus();
+  }
+
+  /** PCs with a window switcher, by name. */
+  _switcherPcs() {
+    const sw = this._doofer?.switchers || {};
+    return Object.keys(sw).sort((a, b) => sw[a].computerName.localeCompare(sw[b].computerName));
+  }
+
+  _cols() {
+    return this._s.deck?.cols || Math.min(this._perPage(), 4);
+  }
+
+  /** Fill the selected key's row with window keys for its PC. */
+  _windowRow() {
+    const s = this._s;
+    const key = this._selectedKey();
+    if (key?.type !== "window") return;
+    try {
+      const { layout, added } = ops.windowRow(s.layout, this._cur, s.selected, this._perPage(), this._cols(), key.computer);
+      this._change(layout, { editor: true });
+      this._notice("ok", added === 1 ? "Added a window key." : `Added ${added} window keys.`);
+    } catch (err) {
+      this._notice("error", err.message);
+    }
   }
 
   _createFolder() {
@@ -1189,7 +1225,7 @@ class DooferDeckPanel extends HTMLElement {
     }
     const full = Object.keys(s.layout.folders).length >= ops.MAX_FOLDERS;
     return `<h2>Add a key</h2><p class="muted">${esc(this._folderName(this._cur))}, ${this._slotName(s.selected)}</p>
-      <div class="choices">${["doofer", "action", "folder", "back"]
+      <div class="choices">${["doofer", "action", "folder", "back", "window"]
         .map(
           (t) =>
             `<button class="choice" data-act="add" data-type="${t}" ${t === "folder" && full ? "disabled" : ""}><strong>${TYPES[t].name}</strong><span class="muted">${
@@ -1247,6 +1283,8 @@ class DooferDeckPanel extends HTMLElement {
           <button class="btn" data-act="open-folder">Open</button></div></div>`;
       case "back":
         return `<p class="muted">Goes up one folder.</p>`;
+      case "window":
+        return this._windowHtml(key);
       default:
         return "";
     }
@@ -1300,6 +1338,37 @@ class DooferDeckPanel extends HTMLElement {
       : `<p class="muted">No Doofer actions found. Install Doofer in Home Assistant and approve its actions on the PC.</p>`;
     return `<div class="field"><label for="f-da">Doofer action</label>
       <select class="input" id="f-da" data-field="doofer-action">${options}</select>${status}${none}</div>${params}`;
+  }
+
+  _windowHtml(key) {
+    const sw = this._doofer.switchers || {};
+    const pcs = this._switcherPcs();
+    let options = `<option value="" ${key.computer ? "" : "selected"} disabled>Choose a PC…</option>`;
+    if (key.computer && !sw[key.computer]) options += `<option value="" selected disabled>Missing: ${esc(key.computer)}</option>`;
+    for (const pc of pcs) {
+      const name = sw[pc].computerName + (this._doofer.online[pc] ? "" : " (offline)");
+      options += `<option value="${esc(pc)}" ${pc === key.computer ? "selected" : ""}>${esc(name)}</option>`;
+    }
+    let places = "";
+    for (let n = 1; n <= ops.MAX_WINDOW_POSITION; n++) {
+      places += `<option value="${n}" ${n === key.position ? "selected" : ""}>${n === 1 ? "1 (the window in front)" : n}</option>`;
+    }
+    const look = ops.keyLook(key, this._doofer);
+    let status = "";
+    if (key.computer && sw[key.computer]) {
+      status = look.window
+        ? `<p class="status ok">Now: ${esc(look.window.title)}</p>`
+        : `<p class="status warn">${esc(look.disabled)}</p>`;
+    }
+    const none = pcs.length
+      ? ""
+      : `<p class="muted">No window switcher found. In Doofer, add an action of the kind "Window switcher" to a PC and approve it there.</p>`;
+    return `<div class="field"><label for="f-wpc">PC</label>
+        <select class="input" id="f-wpc" data-field="window-pc">${options}</select>${status}${none}</div>
+      <div class="field"><label for="f-wpos">Place in the Alt-Tab list</label>
+        <select class="input" id="f-wpos" data-field="window-position">${places}</select>
+        <div class="muted small">On the deck the key shows that window's icon and title, and brings it to the front. With fewer windows open it stays dark.</div></div>
+      <div class="row"><button class="btn" data-act="window-row" ${key.computer ? "" : "disabled"}>Fill this row with windows</button></div>`;
   }
 
   _actionHtml(key) {
@@ -1372,7 +1441,7 @@ class DooferDeckPanel extends HTMLElement {
   }
 
   _tryHtml(key) {
-    if (key.type !== "action" && key.type !== "doofer") return "";
+    if (!["action", "doofer", "window"].includes(key.type)) return "";
     const dirty = this._dirty();
     return `<div class="field"><div class="row"><button class="btn" data-act="try" ${dirty || this._s.tryResult === "running" ? "disabled" : ""}>Try it</button>
       <span class="muted small">${dirty ? "Save first; Try it runs the saved key." : "Runs the saved key now."}</span></div>

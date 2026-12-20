@@ -82,11 +82,14 @@ class PressView(HomeAssistantView):
         try:
             body = await request.json()
             folder, slot = str(body["folder"]), int(body["slot"])
-        except (ValueError, KeyError, TypeError):
-            return _bad("Send {folder, slot}.")
+            window = body.get("window")  # a window key: the window the board showed
+            if window is not None and not (isinstance(window, str) and window.isdigit() and len(window) <= 20):
+                raise ValueError("window")
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return _bad("Send {folder, slot} (and for a window key, window).")
         store.seen(serial)
         user = request.get("hass_user")
-        result = await store.async_press(serial, folder, slot, Context(user_id=user.id if user else None))
+        result = await store.async_press(serial, folder, slot, Context(user_id=user.id if user else None), window)
         return web.json_response(result)
 
 

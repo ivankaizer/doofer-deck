@@ -12,7 +12,7 @@ import voluptuous as vol
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 
-from .const import COLORS, FOLDER_RE, KEY_TYPES, MAX_FOLDERS, MAX_LABEL, MAX_SLOTS, ROOT
+from .const import COLORS, FOLDER_RE, KEY_TYPES, MAX_FOLDERS, MAX_LABEL, MAX_SLOTS, MAX_WINDOW_POSITION, ROOT
 
 
 def _folder_id(value: Any) -> str:
@@ -67,6 +67,15 @@ KEY_SCHEMAS = {
     ),
     "folder": vol.Schema({vol.Required("type"): "folder", vol.Required("folder"): _folder_id, **LOOK}),
     "back": vol.Schema({vol.Required("type"): "back", **LOOK}),
+    # The window at a place of a PC's Alt-Tab list (Doofer's window switcher).
+    "window": vol.Schema(
+        {
+            vol.Required("type"): "window",
+            vol.Required("computer"): vol.All(cv.string, vol.Match(r"^[0-9a-f]{16}$")),
+            vol.Required("position"): vol.All(vol.Coerce(int), vol.Range(min=1, max=MAX_WINDOW_POSITION)),
+            **LOOK,
+        }
+    ),
 }
 
 
@@ -127,7 +136,56 @@ def _doofer_states(hass: HomeAssistant) -> tuple[dict, dict]:
     return buttons, online
 
 
-def _resolve_key(key: dict, buttons: dict, online: dict) -> dict:
+def switchers(hass: HomeAssistant) -> dict[str, dict]:
+    """Doofer's window switchers by computer: the sensor's attributes (its
+    action key, approval state and the Alt-Tab list)."""
+    out: dict[str, dict] = {}
+    for state in hass.states.async_all("sensor"):
+        a = state.attributes
+        if a.get("doofer_windows") and a.get("doofer_computer"):
+            out[a["doofer_computer"]] = {**a, "_state": state.state}
+    return out
+
+
+def window_at(switcher: dict | None, position: int) -> dict | None:
+    """The window at a place (1 = the one in front) of a switcher's list."""
+    windows = (switcher or {}).get("windows") or []
+    if switcher is None or switcher.get("state") != "approved" or not 1 <= position <= len(windows):
+        return None
+    w = windows[position - 1]
+    return w if isinstance(w, dict) and w.get("id") else None
+
+
+def _resolve_window(key: dict, out: dict, switcher: dict | None, online: dict) -> dict:
+    out["position"] = key["position"]
+    out["icon"] = out["icon"] or "app-window"
+    if switcher is None:
+        out["label"] = out["label"] or f"Window {key['position']}"
+        out["disabled"] = "No window switcher"
+        return out
+    if switcher.get("state") != "approved":
+        out["label"] = out["label"] or f"Window {key['position']}"
+        out["disabled"] = "Waiting for approval on the PC" if switcher.get("state") == "pending" else "Not ready on the PC"
+        return out
+    if not online.get(key["computer"], False) or switcher.get("_state") == "unavailable":
+        out["label"] = out["label"] or f"Window {key['position']}"
+        out["disabled"] = "PC is offline"
+        return out
+    w = window_at(switcher, key["position"])
+    if w is None:  # fewer windows than places: an empty key
+        out["label"], out["empty"], out["disabled"] = "", True, "No window"
+        return out
+    out["label"] = str(w.get("title") or "")[:200]
+    out["window"] = {
+        "id": str(w["id"]),
+        "title": str(w.get("title") or ""),
+        "app": str(w.get("app") or ""),
+        "image": str(w.get("icon") or ""),  # an /api path; the board reads it with its token
+    }
+    return out
+
+
+def _resolve_key(key: dict, buttons: dict, online: dict, windows: dict | None = None) -> dict:
     out: dict[str, Any] = {
         "type": key["type"],
         "label": key.get("label", ""),
@@ -157,16 +215,21 @@ def _resolve_key(key: dict, buttons: dict, online: dict) -> dict:
             out["disabled"] = "PC is offline"
         elif b.get("needs_values") and not key.get("params"):
             out["disabled"] = "Needs a value"
+    elif key["type"] == "window":
+        return _resolve_window(key, out, (windows or {}).get(key["computer"]), online)
     return out
 
 
 def resolve(hass: HomeAssistant, layout: dict) -> dict:
     """What the board draws: every key's look and whether it can run now."""
     buttons, online = _doofer_states(hass)
+    windows = switchers(hass)
     folders = {
         fid: {
             "name": f["name"],
-            "keys": {slot: _resolve_key(k, buttons, online) for slot, k in sorted(f["keys"].items(), key=lambda kv: int(kv[0]))},
+            "keys": {
+                slot: _resolve_key(k, buttons, online, windows) for slot, k in sorted(f["keys"].items(), key=lambda kv: int(kv[0]))
+            },
         }
         for fid, f in layout["folders"].items()
     }
@@ -183,6 +246,8 @@ def etag(resolved: dict) -> str:
 def from_doofer(hass: HomeAssistant) -> dict:
     """A layout of every Doofer action, in Doofer's order, with its look."""
     buttons, _ = _doofer_states(hass)
+    # A window switcher's button can't be pressed alone: its windows are keys of their own.
+    buttons = {k: v for k, v in buttons.items() if v.get("kind") != "windows"}
     items = sorted(
         buttons.items(),
         key=lambda kv: (kv[0][0], int(((kv[1].get("look") or {}).get("position")) or 0), kv[0][1]),

@@ -40,6 +40,7 @@ Deck, nothing to ask). Python, in `custom_components/doofer_deck/`.
   | `doofer` | `computer`, `action` (a Doofer action key), optional `params` | `doofer.run`, its result |
   | `folder` | `folder`: a folder id | the board opens it |
   | `back` | — | the board goes up |
+  | `window` | `computer`, `position` (1–8) | brings the window at that place of the PC's Alt-Tab list to the front ([SPEC-deck-windows](SPEC-deck-windows.md)) |
 
   and every key may have `label` (≤ 32), `color` (red, orange, yellow,
   green, teal, blue, purple, pink, gold, gray) and `icon` (a name in the
@@ -53,7 +54,7 @@ Deck, nothing to ask). Python, in `custom_components/doofer_deck/`.
 |---|---|
 | `POST /api/doofer_deck/decks/{serial}` `{model, keys, cols, rows, touch, info_bar, client}` | registers or updates the deck; returns the resolved layout |
 | `GET /api/doofer_deck/decks/{serial}?etag=E` | the resolved layout; if its etag is still `E`, waits up to 25 s for a change first (long poll), then answers anyway |
-| `POST /api/doofer_deck/decks/{serial}/press` `{folder, slot}` | runs the key; `{status: ok/failed, output, error}` |
+| `POST /api/doofer_deck/decks/{serial}/press` `{folder, slot}` (a window key also sends `window`, the id it showed) | runs the key; `{status: ok/failed, output, error}` |
 
 The **resolved layout** is what the board draws: per key `type`, `label`,
 `color`, `icon`, `folder` (for folder keys), `power`, and `disabled` (a

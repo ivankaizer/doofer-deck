@@ -27,7 +27,9 @@ dark; at phone width the editor stacks under the deck.
 - **Moving keys**: drag onto a key to swap, onto an empty place to move,
   onto a page tab or a folder in the breadcrumb; or "Move to folder".
 - **Adding a key** on an empty place: a Doofer action, a Home Assistant
-  action, a folder (a new one, starting with a Back key), or Back.
+  action, a folder (a new one, starting with a Back key), Back, or a
+  Window (a PC and a place in its Alt-Tab list; *Fill this row with
+  windows*).
 - **A key's editor**: label, colour, icon (searchable) with a live
   preview; Doofer actions by PC with their approval state and values; an
   HA action with suggestions for actions and entities, data as JSON, or the

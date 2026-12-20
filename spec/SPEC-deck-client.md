@@ -21,6 +21,7 @@ does, so nothing on the board needs changing when a layout does.
 | A power key | Asks first: "Again?", a second press within 4 s runs it. |
 | A key that can't run now | Hatched, with HA's reason in short (*Approve on PC*, *Offline*, *Needs value*, *Missing*); a press says the whole reason and runs nothing. |
 | A folder key / a back key | Opens it / goes up, on the board alone. |
+| A window key | Shows a window of a PC's Alt-Tab list (its icon and title) and brings it to the front; an empty place when there is none ([SPEC-deck-windows](SPEC-deck-windows.md)). |
 | Touch points | Page through a folder longer than the deck; on its first page the left one goes back up. They glow when there is somewhere to go. |
 | Info bar | Where you are ("Home › Games 1/2"), then the last answer, or in red what is wrong with Home Assistant. An empty layout says "Set me up in Home Assistant". |
 | A new layout | Stays in the open folder if it is still there, else the root. |

@@ -41,12 +41,18 @@ class FakeApi:
     def __init__(self, results=None):
         self.presses, self.results = [], results or {}
 
-    def press(self, folder, slot):
-        self.presses.append((folder, slot))
+    def press(self, folder, slot, window=None):
+        self.presses.append((folder, slot) if window is None else (folder, slot, window))
         r = self.results.get((folder, slot), {"status": "ok", "output": "", "error": ""})
         if isinstance(r, Exception):
             raise r
         return r
+
+    def image(self, path):
+        self.images = getattr(self, "images", []) + [path]
+        if path.endswith("bad"):
+            raise dd.ApiError(404, "gone")
+        return PNG
 
 
 def key(t, label="", **kw):
@@ -148,7 +154,7 @@ class Presses(unittest.TestCase):
         self.assertEqual(s.keys[0][6], "running")
         run()
         self.assertEqual(api.presses, [("root", 0)])
-        self.assertEqual(s.keys[0][6:], ("ok", "Done"))
+        self.assertEqual(s.keys[0][6:8], ("ok", "Done"))
         self.assertEqual(s.bar[2], "Switch window: Pressed alt+tab")
 
     def test_failures_and_unreachable(self):
@@ -157,16 +163,16 @@ class Presses(unittest.TestCase):
         ctl, s, _, run = controller(api=api)
         ctl.press(5)
         run()
-        self.assertEqual(s.keys[5][6:], ("failed", "Failed"))
+        self.assertEqual(s.keys[5][6:8], ("failed", "Failed"))
         self.assertEqual(s.bar[2], "Lamp: Service light.toggle not found")
         ctl.press(0)
         run()
-        self.assertEqual(s.keys[0][6:], ("failed", "No HA"))
+        self.assertEqual(s.keys[0][6:8], ("failed", "No HA"))
 
     def test_a_power_key_asks_twice(self):
         ctl, s, clock, run = controller()
         ctl.press(1)
-        self.assertEqual(s.keys[1][6:], ("armed", "Again?"))
+        self.assertEqual(s.keys[1][6:8], ("armed", "Again?"))
         run()
         self.assertEqual(ctl.api.presses, [])
         clock.t += 1
@@ -359,6 +365,93 @@ class Bits(unittest.TestCase):
             img = dd.render_key(face, 96)
             self.assertEqual(img.size, (96, 96))
         self.assertEqual(dd.render_bar(s.bar, 248, 58).size, (248, 58))
+
+
+
+def png():
+    try:
+        from PIL import Image
+    except ImportError:
+        return b"\x89PNG fake"
+    import io
+
+    out = io.BytesIO()
+    Image.new("RGBA", (32, 32), (200, 40, 40, 255)).save(out, "PNG")
+    return out.getvalue()
+
+
+PNG = png()
+ICON = "/api/doofer/icons/3f9c0a7d1e2b4c58/00000000000000aa"
+
+
+def window(position, wid=None, title="", image="", disabled=None):
+    k = key("window", title or f"Window {position}", icon="app-window", computer="3f9c0a7d1e2b4c58", position=position,
+            disabled=disabled)
+    if wid:
+        k["window"] = {"id": wid, "title": title, "app": "app", "image": image}
+    else:
+        k["empty"] = True
+        k["disabled"] = "No window"
+    return k
+
+
+WINDOWS = {"deck": {"name": "Neo"}, "root": "root", "folders": {"root": {"name": "Home", "keys": {
+    "0": key("doofer", "Switch window", kind="keys"),
+    "4": window(1, "1001", "notes.txt - Editor", ICON),
+    "5": window(2, "2002", "News - Browser", "/api/doofer/icons/3f9c0a7d1e2b4c58/bad"),
+    "6": window(3),
+}}}}
+
+
+class Windows(unittest.TestCase):
+    def test_window_keys_show_their_windows_and_icons(self):
+        ctl, s, _, run = controller(WINDOWS)
+        self.assertEqual(s.keys[4][0], "notes.txt - Editor")
+        self.assertEqual(s.keys[4][8], b"")  # the icon is on its way
+        self.assertIsNone(s.keys[6])  # no window there: an empty place
+        run()
+        self.assertEqual(s.keys[4][8], PNG)
+        self.assertEqual(s.keys[5][8], b"")  # no icon to be had: the plain one
+        self.assertEqual(sorted(ctl.api.images), [ICON, "/api/doofer/icons/3f9c0a7d1e2b4c58/bad"])
+        ctl.apply(WINDOWS)
+        run()
+        self.assertEqual(len(ctl.api.images), 2)  # asked once
+
+    def test_a_window_key_brings_the_window_it_shows(self):
+        ctl, s, _, run = controller(WINDOWS)
+        run()
+        ctl.press(6)  # an empty place does nothing
+        ctl.press(4)
+        self.assertEqual(s.keys[4][6], "running")
+        ctl.press(5)  # one window at a time
+        run()
+        self.assertEqual(ctl.api.presses, [("root", 4, "1001")])
+        self.assertEqual(s.keys[4][6:8], ("ok", "In front"))
+        self.assertIn("notes.txt - Editor: in front", s.bar[2])
+        ctl.press(5)
+        run()
+        self.assertEqual(ctl.api.presses[-1], ("root", 5, "2002"))
+
+    def test_a_window_that_went_away_says_so(self):
+        api = FakeApi({("root", 4): {"status": "failed", "output": "", "error": "That window is no longer open"}})
+        ctl, s, _, run = controller(WINDOWS, api=api)
+        ctl.press(4)
+        run()
+        self.assertEqual(s.keys[4][6], "failed")
+        self.assertIn("no longer open", s.bar[2])
+        self.assertFalse(ctl.switching)
+
+    def test_renders_window_keys(self):
+        try:
+            import PIL  # noqa: F401
+        except ImportError:
+            self.skipTest("Pillow is not installed")
+        ctl, s, _, run = controller(WINDOWS)
+        run()
+        img = dd.render_key(s.keys[4], 96)
+        self.assertEqual(img.getpixel((25, 25)), (200, 40, 40))  # the window's own icon
+        self.assertEqual(dd.render_key(s.keys[5], 72).size, (72, 72))
+        self.assertIsNone(dd.picture(b"not a png", 40))
 
 
 if __name__ == "__main__":

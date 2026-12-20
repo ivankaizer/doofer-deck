@@ -16,7 +16,7 @@ from homeassistant.helpers.script import Script, async_validate_actions_config
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN, ONLINE_FOR, PRESS_TIMEOUT, SIGNAL_DECK, SIGNAL_NEW_DECK, STORAGE_KEY, STORAGE_VERSION
-from .layout import empty_layout, etag, resolve, validate
+from .layout import empty_layout, etag, resolve, switchers, validate, window_at
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -156,7 +156,9 @@ class DeckStore:
 
     # --- presses ---
 
-    async def async_press(self, serial: str, folder: str, slot: int | str, context: Context | None = None) -> dict[str, Any]:
+    async def async_press(
+        self, serial: str, folder: str, slot: int | str, context: Context | None = None, window: str | None = None
+    ) -> dict[str, Any]:
         deck = self.get(serial)
         key = deck["layout"]["folders"].get(folder, {}).get("keys", {}).get(str(slot))
         if key is None:
@@ -165,6 +167,8 @@ class DeckStore:
             return _result("ok")  # the board opens folders itself
         if key["type"] == "doofer":
             return await self._press_doofer(key, context)
+        if key["type"] == "window":
+            return await self._press_window(key, window, context)
         return await self._press_actions(key, deck, context)
 
     async def _press_doofer(self, key: dict, context: Context | None) -> dict[str, Any]:
@@ -182,6 +186,28 @@ class DeckStore:
         run = run or {}
         status = "ok" if run.get("status") == "ok" else "failed"
         return _result(status, output=run.get("output") or "", error=run.get("error") or "")
+
+    async def _press_window(self, key: dict, window: str | None, context: Context | None) -> dict[str, Any]:
+        """Bring a window to the front: the one the board showed (window), if
+        it is still in the list, else the one at the key's place now."""
+        switcher = switchers(self.hass).get(key["computer"])
+        if switcher is None:
+            return _result("failed", error="This PC has no window switcher in Doofer.")
+        if switcher.get("state") != "approved":
+            return _result("failed", error="The window switcher waits for approval on the PC.")
+        listed = [w for w in switcher.get("windows") or [] if isinstance(w, dict)]
+        if window:
+            if not any(str(w.get("id")) == window for w in listed):
+                return _result("failed", error="That window is no longer in the Alt-Tab list.")
+            wid = window
+        else:
+            w = window_at(switcher, key["position"])
+            if w is None:
+                return _result("failed", error="There is no window at this place.")
+            wid = str(w["id"])
+        return await self._press_doofer(
+            {"computer": key["computer"], "action": switcher.get("key", ""), "params": {"window": wid}}, context
+        )
 
     async def _press_actions(self, key: dict, deck: dict, context: Context | None) -> dict[str, Any]:
         try:

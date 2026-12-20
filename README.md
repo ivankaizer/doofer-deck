@@ -19,6 +19,9 @@ nothing about a key lives on the board.
 - **Any Home Assistant action on a key**: a light, a scene, a script, a
   sequence of actions, waking a PC. And [Doofer](https://github.com/ivankaizer/doofer)
   actions on your PCs, picked by PC, with their approval shown on the key.
+- **Windows of a PC** on a row of keys: the first windows of its Alt-Tab
+  list, each with its own icon and title, live. A press brings that window
+  to the front, also when Windows wouldn't (Doofer's window switcher).
 - **Folders** nest; a folder longer than the deck pages with the touch
   points, and the left one goes back up from a folder's first page.
 - **The deck says what happens**: blue while a key runs, then green or red,
@@ -83,6 +86,7 @@ board on Wi-Fi.
 | A power key (gold, dashed) | Asks first: "Again?", and a second press within 4 s runs it. |
 | A key that can't run now | Hatched, with why: *Approve on PC*, *Offline*, *Needs value*, *Missing*. Pressing it runs nothing. |
 | A folder / a back key | Opens it / goes back up. |
+| A window key | The window at its place in the PC's Alt-Tab list, with its icon; a press brings it to the front ("In front"). Dark when there are fewer windows. |
 | Touch points | Page through a folder longer than the deck; on a folder's first page the left one goes back. They glow when there is somewhere to go. |
 | Info bar | Where you are, the last answer, and in red what is wrong with Home Assistant. |
 | Sleep | After `sleep_after` seconds without a press (300; 0 never) it goes dark; the first press only wakes it. |

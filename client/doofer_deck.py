@@ -35,13 +35,15 @@ from typing import Any, Callable, Optional
 
 log = logging.getLogger("doofer-deck")
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 DEFAULT_CONFIG = "~/.config/doofer-deck/config.yaml"
 
 ARM_SECONDS = 4.0  # a power key waits this long for its second press
 PRESS_WAIT = 40  # how long a press may take before the deck gives up, seconds
 LONG_POLL = 25  # Home Assistant holds a layout request this long
 RETRY_MIN, RETRY_MAX = 2.0, 30.0
+MAX_IMAGE = 256 * 1024  # a window's icon, bytes
+MAX_IMAGES = 64  # window icons kept
 
 PALETTE = {
     "red": "#ff8a8e",
@@ -81,6 +83,7 @@ SHORT = {
     "PC is offline": "Offline",
     "Needs a value": "Needs value",
     "Missing action": "Missing",
+    "No window switcher": "No switcher",
 }
 
 
@@ -137,7 +140,7 @@ class Key:
 
     folder: str  # the folder it is in
     slot: int
-    type: str  # action, doofer, folder, back
+    type: str  # action, doofer, folder, back, window
     label: str = ""
     color: str = ""
     icon: str = ""
@@ -145,6 +148,9 @@ class Key:
     power: bool = False
     disabled: Optional[str] = None
     target: str = ""  # the folder a folder key opens
+    window: str = ""  # a window key: the id of the window it shows now
+    image: str = ""  # its icon, a path on Home Assistant
+    empty: bool = False  # a window key with no window at its place
 
     @property
     def id(self) -> str:
@@ -163,6 +169,7 @@ def keys_of(resolved: dict, folder: str) -> dict[int, Key]:
             n = int(slot)
         except ValueError:
             continue
+        w = k.get("window") if isinstance(k.get("window"), dict) else {}
         out[n] = Key(
             folder=folder,
             slot=n,
@@ -174,6 +181,9 @@ def keys_of(resolved: dict, folder: str) -> dict[int, Key]:
             power=bool(k.get("power")),
             disabled=k.get("disabled") or None,
             target=str(k.get("folder") or ""),
+            window=str(w.get("id") or ""),
+            image=str(w.get("image") or ""),
+            empty=bool(k.get("empty")),
         )
     return out
 
@@ -243,8 +253,25 @@ class Api:
             params["etag"] = etag
         return self._do("GET", self.base, timeout=wait + 15, params=params)
 
-    def press(self, folder: str, slot: int) -> dict:
-        return self._do("POST", f"{self.base}/press", {"folder": folder, "slot": slot}, timeout=PRESS_WAIT)
+    def press(self, folder: str, slot: int, window: str = "") -> dict:
+        body: dict = {"folder": folder, "slot": slot}
+        if window:  # the window the key showed: the PC brings that one, or none
+            body["window"] = window
+        return self._do("POST", f"{self.base}/press", body, timeout=PRESS_WAIT)
+
+    def image(self, path: str) -> bytes:
+        """A window's icon (a PNG) from Home Assistant; only its own paths."""
+        if not path.startswith("/api/"):
+            raise ApiError(400, "not a Home Assistant path")
+        try:
+            r = self.session.get(self.url + path, timeout=10)
+        except self._requests.RequestException as e:
+            raise Unreachable(str(e)) from e
+        if r.status_code >= 400:
+            raise ApiError(r.status_code, f"Home Assistant: HTTP {r.status_code}")
+        if len(r.content) > MAX_IMAGE:
+            raise ApiError(413, "image too big")
+        return r.content
 
 
 # --- the controller: presses, navigation, and what to draw ---
@@ -298,6 +325,9 @@ class Controller:
         self.drawn: dict[Any, Any] = {}
         self.last_press = clock()
         self.asleep = False
+        self.switching = False  # a window is being brought to the front: one at a time
+        self.images: dict[str, bytes] = {}  # window icons by path (b"": none to be had)
+        self.fetching: set[str] = set()
 
     # --- the layout ---
 
@@ -357,8 +387,12 @@ class Controller:
                 return self.open(k.target)
             if k.type == "back":
                 return self.back()
+            if k.empty:  # a window key with no window at its place
+                return
             f = self.flash.get(k.id)
             if f and f.state == "running":
+                return
+            if k.type == "window" and self.switching:
                 return
             if k.disabled:
                 return self.note(k, SHORT.get(k.disabled, "Can't run"), f"{k.label}: {k.disabled}", now)
@@ -369,6 +403,8 @@ class Controller:
                 self.say(f"Press again: {k.label}", now, ARM_SECONDS)
                 return self.redraw()
             self.flash[k.id] = Flash("running")
+            if k.type == "window":
+                self.switching = True
             self.redraw()
         self.spawn(self.run, k)
 
@@ -402,7 +438,10 @@ class Controller:
 
     def run(self, k: Key) -> None:
         try:
-            result = self.api.press(k.folder, k.slot)
+            if k.type == "window":
+                result = self.api.press(k.folder, k.slot, k.window)
+            else:
+                result = self.api.press(k.folder, k.slot)
             state, key_text, said = self.outcome(k, result)
         except ApiError as e:
             state, key_text, said = "failed", "Failed", f"{k.label}: {e.message}"
@@ -416,6 +455,8 @@ class Controller:
     @staticmethod
     def outcome(k: Key, result: dict) -> tuple[str, str, str]:
         if result.get("status") == "ok":
+            if k.type == "window":
+                return "ok", "In front", f"{k.label}: in front"
             out = first_line(result.get("output", ""))
             if out and k.kind == "info":
                 return "ok", first_line(out, 14), f"{k.label}: {out}"
@@ -427,6 +468,8 @@ class Controller:
         with self.lock:
             now = self.clock()
             self.flash[k.id] = Flash(state, key_text, now + (6 if state == "failed" else 4))
+            if k.type == "window":
+                self.switching = False
             if said:
                 self.say(said, now, 10)
             log.info("%s %s: %s", k.id, state, said)
@@ -463,13 +506,44 @@ class Controller:
 
     def key_face(self, k: Optional[Key]) -> Optional[tuple]:
         """Everything a key's image depends on: drawn again only when it changes."""
-        if k is None:
+        if k is None or k.empty:  # a window key with no window looks like an empty place
             return None
         f = self.flash.get(k.id)
         icons = self.icons
         icon = icons["icons"].get(k.icon) or icons["kinds"].get(k.icon or k.kind, "")
         return (k.label, k.type, k.accent, icon, k.power, SHORT.get(k.disabled or "", k.disabled or ""),
-                f.state if f else "", f.text if f else "")
+                f.state if f else "", f.text if f else "", self.picture(k.image))
+
+    def picture(self, path: str) -> bytes:
+        """A window's icon if we have it; asks for it once if not."""
+        if not path:
+            return b""
+        if path in self.images:
+            return self.images[path]
+        if path not in self.fetching and self.api is not None:
+            self.fetching.add(path)
+            self.spawn(self.fetch, self.api, path)
+        return b""
+
+    def fetch(self, api: Api, path: str) -> None:
+        """On a thread: one icon from Home Assistant, then draw it."""
+        try:
+            data = api.image(path)
+            if not data.startswith(b"\x89PNG"):
+                data = b""
+        except Unreachable:  # asked again once Home Assistant is back
+            with self.lock:
+                self.fetching.discard(path)
+            return
+        except Exception as e:  # none to be had: the key keeps its plain icon
+            log.debug("icon %s: %s", path, e)
+            data = b""
+        with self.lock:
+            self.fetching.discard(path)
+            self.images[path] = data
+            while len(self.images) > MAX_IMAGES:
+                del self.images[next(iter(self.images))]
+            self.redraw()
 
     def where(self) -> str:
         names = [((self.layout.get("folders") or {}).get(f) or {}).get("name", f) for f in self.path]
@@ -607,6 +681,22 @@ def glyph(body: str, color: str, size: int):
     return Image.open(io.BytesIO(png)).convert("RGBA")
 
 
+@functools.lru_cache(maxsize=64)
+def picture(png: bytes, size: int):
+    """A window's icon (a PNG), or None if it isn't one."""
+    from PIL import Image
+
+    try:
+        img = Image.open(io.BytesIO(png))
+        img.load()
+    except Exception:
+        return None
+    img = img.convert("RGBA")
+    if img.size != (size, size):
+        img = img.resize((size, size), Image.LANCZOS)
+    return img
+
+
 def fit(draw, text: str, fnt, width: int, lines: int) -> list[str]:
     """Words onto at most this many lines; what doesn't fit ends in an ellipsis."""
 
@@ -647,7 +737,7 @@ def render_key(face: Optional[tuple], size: int = 96):
     if face is None:  # an empty place: a dark outline, so the deck looks on
         d.rounded_rectangle((6, 6, size - 7, size - 7), radius=12, outline=EMPTY_LINE, width=2)
         return img
-    label, ktype, color, icon, power, disabled, state, text = face
+    label, ktype, color, icon, power, disabled, state, text, image = face
     accent = PALETTE.get(color, INK)
     bg = POWER_BG if power else KEY_BG
     ink = INK
@@ -662,12 +752,12 @@ def render_key(face: Optional[tuple], size: int = 96):
                 d.line(box, fill=GOLD_LINE, width=2)
     if disabled and not state:
         accent, ink = blend(accent, bg, 0.55), blend(INK, bg, 0.45)
-    g = glyph(icon, accent, 34)
+    g = (picture(image, 40) if image else None) or glyph(icon, accent, 34)
     if g is not None:
         img.paste(g, (9, 9), g)
     if ktype == "folder":  # a folder: a tab in the top right corner
         d.polygon(((size - 30, 14), (size - 22, 10), (size - 10, 10), (size - 10, 14)), fill=accent)
-    elif not power:  # the colour bar in the top right corner
+    elif not power and (color or ktype != "window"):  # the colour bar in the top right corner
         d.rounded_rectangle((size - 30, 10, size - 10, 14), radius=2, fill=accent)
     if state:
         note_ink = {"armed": PALETTE["gold"], "running": RUN_INK, "ok": OK_INK, "failed": BAD_INK}.get(state, WARN)
